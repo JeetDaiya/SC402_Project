@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TLS Handshake Analyzer</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet">
+</head>
+
+<body>
+    <div class="container">
+        <header>
+            <h1>TLS Handshake Analyzer</h1>
+            <div class="status-badge">
+                <span class="status-dot"></span>
+                Capturing on port 443
+            </div>
+        </header>
+
+        <!-- Stats Dashboard -->
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label">Total Packets</div>
+                <div class="stat-value" id="stat-total">0</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Forward Secrecy</div>
+                <div class="stat-value" id="stat-fs">0%</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Top TLS Version</div>
+                <div class="stat-value" id="stat-tls">-</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Time</th>
+                        <th>Type</th>
+                        <th>Source</th>
+                        <th>Destination</th>
+                        <th>TLS Version</th>
+                        <th>Details</th>
+                        <th>Forward Secrecy</th>
+                    </tr>
+                </thead>
+                <tbody id="packet-table-body">
+                    <tr class="empty-state-row">
+                        <td colspan="7">
+                            <div class="empty-state">
+                                Waiting for TLS traffic...
+                            </div>
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <script>
+        const tableBody = document.getElementById('packet-table-body');
+        const statTotal = document.getElementById('stat-total');
+        const statFs = document.getElementById('stat-fs');
+        const statTls = document.getElementById('stat-tls');
+
+        // Store IDs of expanded rows
+        const expandedRows = new Set();
+
+        function createRow(packet) {
+            const fragment = document.createDocumentFragment();
+
+            // Main Row
+            const tr = document.createElement('tr');
+            tr.className = 'expandable-row';
+            tr.onclick = () => toggleDetails(packet.id);
+
+            // Format logic
+            const fsClass = packet.has_fs ? 'fs-yes' : 'fs-no';
+            const fsText = packet.has_fs ? 'Yes' : 'No';
+            let details = '';
+
+            if (packet.msg_type === 'ClientHello') {
+                details = `Offered ${packet.cipher_count} cipher suites <span style="font-size: 0.7em; color: #8b949e">▼</span>`;
+            } else {
+                details = `<span class="cipher-suite mono">${packet.cipher_suite}</span> <span style="font-size: 0.7em; color: #8b949e">▼</span>`;
+            }
+
+            tr.innerHTML = `
+                <td class="mono">${new Date(packet.timestamp * 1000).toLocaleTimeString()}</td>
+                <td><span class="tag" style="background: rgba(88, 166, 255, 0.1); color: #58a6ff; border: 1px solid rgba(88, 166, 255, 0.2);">${packet.msg_type}</span></td>
+                <td class="mono">${packet.src}</td>
+                <td class="mono">${packet.dst}</td>
+                <td>${packet.tls_version}</td>
+                <td>${details}</td>
+                <td><span class="tag ${fsClass}">${fsText}</span></td>
+            `;
+            fragment.appendChild(tr);
+
+            // Details Row
+            const detailsTr = document.createElement('tr');
+            detailsTr.id = `details-${packet.id}`;
+            detailsTr.className = 'details-row';
+            if (expandedRows.has(packet.id)) {
+                detailsTr.classList.add('visible');
+            }
+
+            let listHtml = '';
+            if (packet.cipher_list && packet.cipher_list.length > 0) {
+                listHtml = '<ul class="cipher-list">';
+                packet.cipher_list.forEach(cipher => {
+                    listHtml += `<li>${cipher}</li>`;
+                });
+                listHtml += '</ul>';
+            } else {
+                listHtml = '<p class="mono">No cipher info available.</p>';
+            }
+
+            detailsTr.innerHTML = `
+                <td colspan="7" class="details-content">
+                    <div style="margin-bottom: 8px; font-weight: 600; font-size: 0.8rem; color: #8b949e; text-transform: uppercase;">
+                        ${packet.msg_type === 'ClientHello' ? 'Offered Cipher Suites' : 'Selected Cipher Suite & Key Exchange'}
+                    </div>
+                    ${listHtml}
+                </td>
+            `;
+            fragment.appendChild(detailsTr);
+
+            return fragment;
+        }
+
+        function toggleDetails(id) {
+            const row = document.getElementById(`details-${id}`);
+            if (row) {
+                const isVisible = row.classList.toggle('visible');
+                if (isVisible) {
+                    expandedRows.add(id);
+                } else {
+                    expandedRows.delete(id);
+                }
+            }
+        }
+
+        function updateStats(packets) {
+            // Total
+            statTotal.textContent = packets.length;
+
+            if (packets.length === 0) return;
+
+            // Forward Secrecy Rate (only for ServerHello / completed handshakes usually, but let's count all that have fs=True)
+            // Actually FS is more relevant for ServerHello, but let's just calc global % logic
+            const fsCount = packets.filter(p => p.has_fs).length;
+            const fsRate = Math.round((fsCount / packets.length) * 100);
+            statFs.textContent = `${fsRate}%`;
+            statFs.style.color = fsRate > 50 ? 'var(--success-color)' : 'var(--warning-color)';
+
+            // Top TLS Version
+            const versions = {};
+            packets.forEach(p => {
+                versions[p.tls_version] = (versions[p.tls_version] || 0) + 1;
+            });
+            const topVersion = Object.keys(versions).reduce((a, b) => versions[a] > versions[b] ? a : b);
+
+            // Convert hex string (0x0303) to friendly name if possible, or just show it
+            // Simple mapping since we get the hex string from backend
+            const verMap = {
+                '0x301': 'TLS 1.0',
+                '0x302': 'TLS 1.1',
+                '0x303': 'TLS 1.2',
+                '0x304': 'TLS 1.3'
+            };
+            // Python hex() might output 0x303 or 0x0303, usually 0x303.
+            statTls.textContent = verMap[topVersion] || topVersion;
+        }
+
+        async function fetchPackets() {
+            try {
+                const response = await fetch('/api/packets');
+                const packets = await response.json();
+
+                updateStats(packets);
+
+                if (packets.length === 0) return;
+
+                // Clear empty state
+                if (document.querySelector('.empty-state-row')) {
+                    tableBody.innerHTML = '';
+                }
+
+                // Simple re-render strategy
+                tableBody.innerHTML = '';
+                [...packets].reverse().forEach(packet => {
+                    // Use reverse index so IDs don't conflict or shift weirdly? 
+                    // Actually simple index is fine if we re-render all.
+                    tableBody.appendChild(createRow(packet));
+                });
+
+            } catch (error) {
+                console.error('Error fetching packets:', error);
+            }
+        }
+
+        // Poll every 2 seconds
+        setInterval(fetchPackets, 2000);
+        fetchPackets();
+    </script>
+</body>
+
+</html>

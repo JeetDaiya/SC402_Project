@@ -66,6 +66,19 @@ Press **Ctrl-C** to stop capturing at any time.
   Forward Secrecy   : ✓ YES — session keys are ephemeral
 ────────────────────────────────────────────────────────────────
 ```
+────────────────────────────────────────────────────────────────
+[ClientHello]  192.168.1.5 → 93.184.216.34
+  TLS Version : TLS 1.2
+  Offered cipher suites (3):
+    • 0xC02F  TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256  [✓ FS]
+    • 0x009C  TLS_RSA_WITH_AES_128_GCM_SHA256         [✗ No FS]
+    • 0x1301  TLS_AES_128_GCM_SHA256                   [✓ FS]
+────────────────────────────────────────────────────────────────
+
+### Understanding the Output
+- **Offered cipher suites**: The list of cryptographic algorithms the client (e.g., your browser) supports and is proposing to the server. A higher number (like 17) just means the client is compatible with many different server configurations.
+- **Selected Suite**: The single algorithm the server chose to use for this connection.
+
 
 ## Key Concepts Demonstrated
 
